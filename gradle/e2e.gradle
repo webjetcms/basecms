@@ -1,0 +1,15 @@
+import org.apache.tools.ant.taskdefs.condition.Os
+
+def npm = Os.isFamily(Os.FAMILY_WINDOWS) ? 'npm.cmd' : 'npm'
+def npx = Os.isFamily(Os.FAMILY_WINDOWS) ? 'npx.cmd' : 'npx'
+
+//testing
+task npminstalltest(type: Exec) {
+    workingDir 'src/test/webapp/'
+    commandLine npm, 'install'
+}
+
+task rune2etest(type: Exec) {
+    workingDir 'src/test/webapp/'
+    commandLine npx, 'codeceptjs', 'run', '--steps'
+}
