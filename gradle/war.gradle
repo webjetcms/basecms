@@ -1,0 +1,130 @@
+springBoot {
+    mainClass = 'sk.iway.iwcm.system.spring.SpringBootStarter'
+}
+
+// JSP applications use WAR packaging; the entry point comes from the WebJET library.
+tasks.named('bootJar') { enabled = false }
+tasks.named('jar') { enabled = false }
+
+tasks.withType(org.gradle.api.tasks.bundling.War).configureEach {
+    zip64 = true
+    exclude('**/node_modules/**')
+    exclude('**/node_scripts/**')
+    exclude('**/src/**')
+    exclude('**/tmp/**')
+    exclude('**/*.md')
+    exclude('**/*.log')
+    exclude('**/*.map')
+    exclude('**/.npmrc')
+    exclude('**/.editorconfig')
+    exclude('**/gulpfile.js')
+    exclude('**/package-lock.json')
+    exclude('**/package.json')
+    exclude('**/webpack*.js')
+    exclude('**/WEB-INF/imgcache/**')
+    exclude('**/scss/**')
+    exclude('**/LICENSE')
+    exclude('scratchpad*.jsp')
+    exclude('localconf*.jsp')
+    //do not include poolman-local.xml
+    rootSpec.exclude('**/poolman-*.xml')
+    //do not include localhost logback configuration
+    rootSpec.exclude('**/logback-local*.xml')
+    //do not include sample (basecms) files
+    exclude('src/main/java/sk/iway/basecms/**')
+    exclude('src/main/webapp/apps/basecms/**')
+    exclude('src/main/webapp/apps/contact/**')
+}
+
+tasks.named('processResources') {
+    exclude('certificates/https-keystore.p12')
+    // The starter already contains WebJET's EclipseLink descriptor.
+    exclude('META-INF/persistence-webjet.xml')
+}
+
+dependencies {
+    providedCompile platform(bootBom)
+    providedRuntime platform(bootBom)
+
+    // Keep the starter runtime out of WEB-INF/lib on external Tomcat.
+    providedRuntime 'org.springframework.boot:spring-boot-starter-tomcat-runtime'
+    providedRuntime('org.apache.tomcat.embed:tomcat-embed-jasper') {
+        exclude group: 'org.apache.tomcat', module: 'tomcat-annotations-api'
+    }
+    constraints {
+        ['implementation', 'providedRuntime'].each { configurationName ->
+            ['core', 'el', 'jasper', 'websocket'].each { moduleName ->
+                add(configurationName, "org.apache.tomcat.embed:tomcat-embed-${moduleName}") {
+                    version {
+                        require("[${tomcatMinimumVersion},12.0.0)")
+                        prefer(tomcatMinimumVersion)
+                    }
+                }
+            }
+        }
+    }
+
+    providedCompile 'jakarta.servlet:jakarta.servlet-api'
+    providedCompile 'jakarta.servlet.jsp:jakarta.servlet.jsp-api:4.0.0'
+    providedCompile 'jakarta.el:jakarta.el-api:6.0.0'
+    providedCompile 'jakarta.annotation:jakarta.annotation-api'
+}
+
+// Verify both deployment forms against the dependencies actually resolved by this client.
+tasks.register('verifyBootWar') {
+    group = 'verification'
+    description = 'Checks the client WARs, WebJET classifiers and embedded Tomcat isolation'
+    dependsOn tasks.named('war'), tasks.named('bootWar')
+    doLast {
+        ['war', 'bootWar'].each { taskName ->
+            def archive = tasks.named(taskName).get().archiveFile.get().asFile
+            new java.util.zip.ZipFile(archive).withCloseable { zip ->
+                def entries = java.util.Collections.list(zip.entries())*.name
+                ['WEB-INF/web.xml', 'WEB-INF/classes/application.properties',
+                 'WEB-INF/classes/logback-spring.xml'].each { required ->
+                    if (!entries.contains(required)) {
+                        throw new GradleException("${archive.name} is missing ${required}")
+                    }
+                }
+                ['', '-admin', '-components', '-libs'].each { classifier ->
+                    def required = "WEB-INF/lib/webjetcms-${webjetVersion}${classifier}.jar".toString()
+                    if (!entries.contains(required)) {
+                        throw new GradleException("${archive.name} is missing ${required}")
+                    }
+                }
+                if (!entries.contains("WEB-INF/lib/webjetcms-spring-boot-starter-${webjetVersion}.jar".toString())) {
+                    throw new GradleException("${archive.name} is missing the WebJET Spring Boot starter")
+                }
+                if (entries.contains('WEB-INF/classes/META-INF/persistence-webjet.xml')) {
+                    throw new GradleException("${archive.name} duplicates the starter's persistence descriptor")
+                }
+                def containerJars = entries.findAll {
+                    it.startsWith('WEB-INF/lib/') &&
+                        (it.contains('/tomcat-') || it.contains('/jakarta.servlet-api-') ||
+                         it.contains('/jakarta.servlet.jsp-api-') ||
+                         it.contains('/jakarta.el-') || it.contains('/jakarta.annotation-'))
+                }
+                if (!containerJars.isEmpty()) {
+                    throw new GradleException("Container libraries in WEB-INF/lib: ${containerJars}")
+                }
+                if (entries.any { it.endsWith('.p12') || it.contains('/poolman-') }) {
+                    throw new GradleException("${archive.name} contains local database configuration or a private key")
+                }
+                if (taskName == 'bootWar') {
+                    def manifest = new java.util.jar.Manifest(zip.getInputStream(zip.getEntry('META-INF/MANIFEST.MF')))
+                    if (manifest.mainAttributes.getValue('Start-Class') != springBoot.mainClass.get()) {
+                        throw new GradleException('Executable WAR has an incorrect Start-Class')
+                    }
+                    ['core', 'el', 'jasper', 'websocket'].each { moduleName ->
+                        def prefix = "WEB-INF/lib-provided/tomcat-embed-${moduleName}-"
+                        if (entries.count { it.startsWith(prefix) && it.endsWith('.jar') } != 1) {
+                            throw new GradleException("Executable WAR must contain exactly one ${prefix} JAR")
+                        }
+                    }
+                } else if (entries.any { it.startsWith('WEB-INF/lib-provided/') }) {
+                    throw new GradleException('Plain WAR must not contain embedded container libraries')
+                }
+            }
+        }
+    }
+}

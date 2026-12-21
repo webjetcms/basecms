@@ -1,0 +1,56 @@
+// Identify the worktree without spaces so app-stop.sh can target only its server process.
+def worktreeId = java.security.MessageDigest.getInstance('SHA-256')
+    .digest(rootDir.canonicalPath.getBytes('UTF-8')).encodeHex().toString()
+
+bootRun {
+    def webjetDbname = System.env.webjetDbname ?: '/poolman-local.xml'
+    jvmArgs = [
+        // Recommended system properties for Tomcat
+        '-Dsun.net.client.defaultConnectTimeout=300000',
+        '-Dsun.net.client.defaultReadTimeout=300000',
+        '-Dfile.encoding=utf-8',
+        '-Duser.language=sk',
+        '-Duser.country=SK',
+        // Remote debug on port 5005
+        '-Xrunjdwp:transport=dt_socket,server=y,suspend=n,address=5005',
+        "-Dwebjet.worktreeId=${worktreeId}",
+        // WebJET configuration overrides
+        '-Dwebjet.smtpServer=smtp.interway.sk',
+        "-DwebjetDbname=${webjetDbname}",
+        "-DWEBJET_KEYSTORE_PATH=" + file("${projectDir}/build/certificates/https-keystore.p12").absolutePath,
+        '-Dwebjet.showDocActionAllowedDocids=4,26',
+        '-Dwebjet.loggerUseAnsiColors=true'
+    ]
+    systemProperties System.getProperties()
+}
+
+// Generate a development certificate outside packaged application resources.
+task generateCertificate(type: Exec) {
+    group = 'build'
+    description = 'Generates self-signed certificate for embedded Tomcat HTTPS'
+    def certFile = file("${projectDir}/build/certificates/https-keystore.p12")
+    def certDir = certFile.parentFile
+    onlyIf { !certFile.exists() }
+    doFirst {
+        certDir.mkdirs()
+    }
+    workingDir projectDir
+    // macOS: keytool, Linux: keytool (from JDK)
+    def keytool = 'keytool'
+    commandLine keytool,
+        '-genkeypair',
+        '-alias', 'tomcat',
+        '-keyalg', 'EC',
+        '-groupname', 'secp256r1',
+        '-keystore', certFile.absolutePath,
+        '-storetype', 'PKCS12',
+        '-storepass' , System.getenv('WEBJET_HTTPS_KEYSTORE_PASSWORD') ?: 'changeit',
+        '-keypass' , System.getenv('WEBJET_HTTPS_KEYSTORE_PASSWORD') ?: 'changeit',
+        '-validity', '365',
+        '-sigalg', 'SHA256withECDSA',
+        '-dname', 'CN=WebJET CMS, OU=Development, O=InterWay, L=Bratislava, C=SK',
+        '-ext', 'SAN=DNS:localhost,IP:127.0.0.1'
+}
+
+// Ensure certificate is generated before bootRun
+bootRun.dependsOn generateCertificate

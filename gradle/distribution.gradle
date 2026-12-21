@@ -1,0 +1,17 @@
+//CI-CD tasks
+task explodeWar(dependsOn: ['clean', 'war'], type : Copy){
+    def workingDir = "build/explodedWar"
+    def zipFile = tasks.named('war').get().archiveFile.get().asFile
+    from zipTree(zipFile)
+    into workingDir
+
+}
+task rsyncExplodedWar(dependsOn : explodeWar,  type: Exec) {
+     commandLine "/usr/local/bin/wj-rsync.sh","webjet4.dev.iway.sk","build/explodedWar","/www/tomcat_au27/webapps/${rootProject.name}","tomcat_au27.service","tomcat_au27"
+}
+
+//updatezip - prepares build/update-DATE.zip for updating WebJET in an unpacked structure (old format without jar packaging)
+task updatezip(type: Exec)  {
+    workingDir 'ant/'
+    commandLine "ant", "-buildfile", "updatezip.xml", "-Dv8version=${webjetVersion}", "-Dprojectname=${rootProject.name}"
+}
